@@ -67,19 +67,78 @@ The `payload` is the full OTLP request decoded to JSON. `traceId`, `spanId`, and
 ```
 task --list
 
-* clean:              Delete all captured NDJSON in the data dir.
-* dev:                Run with hot reload on source changes.
-* install:            Install dependencies with bun.
-* smoke:              Send a test span via HTTP/JSON to verify the server is up.
-* start:              Run the OTLP interceptor (HTTP on 4318, gRPC on 4317).
-* stats:              Show how many traces/metrics/logs payloads have been captured.
-* tail:all:           Follow all three NDJSON files, tagged by signal.
-* tail:logs:          Follow captured logs NDJSON (pretty-printed).
-* tail:metrics:       Follow captured metrics NDJSON (pretty-printed).
-* tail:traces:        Follow captured traces NDJSON (pretty-printed).
+* clean:               Delete all captured NDJSON in the data dir.
+* dev:                 Run with hot reload on source changes.
+* install:             Install dependencies with bun.
+* smoke:               Send a test span via HTTP/JSON to verify the server is up.
+* start:               Run the OTLP interceptor (HTTP on 4318, gRPC on 4317).
+* stats:               Show how many traces/metrics/logs payloads have been captured.
+* compact:traces:      Group spans by traceId -> data/traces-by-trace.jsonl (one-shot).
+* compact:all:         Same, also attaching log records whose traceId matches (one-shot).
+* compact:watch:       Watch traces.ndjson and rewrite the JSONL on change.
+* compact:watch:all:   Same, also merging matching logs on change.
+* tail:all:            Follow all three NDJSON files, tagged by signal.
+* tail:logs:           Follow captured logs NDJSON (pretty-printed).
+* tail:metrics:        Follow captured metrics NDJSON (pretty-printed).
+* tail:traces:         Follow captured traces NDJSON (pretty-printed).
 ```
 
-Typical workflow: `task start` in one pane, `task tail:traces` in another, then run whatever producer you want in a third.
+Typical workflow: `task start` in one pane, `task compact:watch:all` in another, then run whatever producer you want in a third.
+
+## Compacted traces (one line per trace)
+
+The server NDJSON files are one line per **OTLP export request**, which means a single trace can be spread across many lines and many files as its spans arrive in batches. For analysis it's often nicer to have one line per **trace**.
+
+`src/compact-traces.ts` reads `data/traces.ndjson`, groups every span by `traceId`, and writes `data/traces-by-trace.jsonl` where each line looks like:
+
+```jsonc
+{
+  "traceId": "c39c72dabeb2c3fe8aab4fdacb5805d8",
+  "spanCount": 3,
+  "logCount": 0,
+  "startTimeUnixNano": "1776734773675000000",
+  "endTimeUnixNano":   "1776734773700381000",
+  "durationMs": 25.381,
+  "services": ["claude-code"],
+  "spans": [
+    { "spanId": "4523...", "parentSpanId": null, "name": "claude_code.interaction", "resource": {...}, "scope": {...}, ... },
+    { "spanId": "46d6...", "parentSpanId": "4523...", "name": "claude_code.llm_request", ... }
+  ]
+}
+```
+
+Spans are sorted by `startTimeUnixNano`, resource + scope are inlined on each span (so a row is self-contained), and trace-level `startTimeUnixNano` / `endTimeUnixNano` / `durationMs` span the whole trace.
+
+### One-shot
+
+```bash
+task compact:traces       # traces only
+task compact:all          # also attach logs whose top-level traceId matches
+```
+
+### Continuous (watch mode)
+
+```bash
+task compact:watch        # traces only
+task compact:watch:all    # also merging matching logs
+```
+
+Watch mode uses both `fs.watch` and a 1 s polling fallback so it works reliably on macOS, Linux, and networked filesystems. Each change re-reads the full NDJSON and overwrites the JSONL atomically — cheap enough for typical workloads, since most telemetry sessions produce kilobytes to low megabytes.
+
+### Raw CLI
+
+```bash
+bun run src/compact-traces.ts --help
+
+  --in <path>     traces ndjson input   (default: data/traces.ndjson)
+  --out <path>    jsonl output          (default: data/traces-by-trace.jsonl)
+  --logs [path]   also merge logs with matching traceId (default path: data/logs.ndjson)
+  --watch         re-run whenever inputs change
+```
+
+### Log correlation caveat
+
+OTLP `LogRecord`s have optional top-level `trace_id` / `span_id` fields; a log record is only attached to a trace bundle if it has a matching `trace_id`. **Claude Code events don't populate this** — they use a `prompt.id` attribute for correlation instead — so `compact:all` will typically leave `logs: []` on Claude Code traces. Producers that *do* set trace context on log records (many backend SDKs do this automatically inside a span) will get clean merge output.
 
 ## Environment variables (server-side)
 
@@ -238,15 +297,16 @@ For per-signal overrides (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` etc.), include th
 
 ```
 src/
-  server.ts          # main entrypoint — starts both servers, handles shutdown
-  http.ts            # Hono routes for /v1/{traces,metrics,logs}
-  grpc.ts            # @grpc/grpc-js server implementing Export RPCs
-  protobuf.ts        # protobufjs loader, OTLP protobuf decode/encode
-  json-normalize.ts  # base64 -> hex for trace_id/span_id in HTTP/JSON payloads
-  writer.ts          # append-only NDJSON writer per signal
-  config.ts          # env-var parsing
-  proto/             # vendored opentelemetry-proto (Apache 2.0)
-data/                # NDJSON output, gitignored
+  server.ts           # main entrypoint — starts both servers, handles shutdown
+  http.ts             # Hono routes for /v1/{traces,metrics,logs}
+  grpc.ts             # @grpc/grpc-js server implementing Export RPCs
+  protobuf.ts         # protobufjs loader, OTLP protobuf decode/encode
+  json-normalize.ts   # base64 -> hex for trace_id/span_id in HTTP/JSON payloads
+  writer.ts           # append-only NDJSON writer per signal
+  config.ts           # env-var parsing
+  compact-traces.ts   # post-processor: group spans (+ optional logs) by traceId
+  proto/              # vendored opentelemetry-proto (Apache 2.0)
+data/                 # NDJSON output + compacted JSONL, gitignored
 Taskfile.yml
 ```
 

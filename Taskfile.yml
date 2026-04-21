@@ -4,6 +4,7 @@ vars:
   DATA_DIR: '{{.DATA_DIR | default "./data"}}'
   HTTP_PORT: '{{.HTTP_PORT | default "4318"}}'
   GRPC_PORT: '{{.GRPC_PORT | default "4317"}}'
+  COMPACT_OUT: '{{.COMPACT_OUT | default "./data/traces-by-trace.jsonl"}}'
 
 tasks:
   default:
@@ -74,6 +75,26 @@ tasks:
     desc: Follow all three NDJSON files, tagged by signal.
     cmds:
       - tail -F -n 0 {{.DATA_DIR}}/traces.ndjson {{.DATA_DIR}}/metrics.ndjson {{.DATA_DIR}}/logs.ndjson
+
+  compact:traces:
+    desc: Group spans by traceId -> {{.COMPACT_OUT}} (one-shot, traces only).
+    cmds:
+      - bun run src/compact-traces.ts --in {{.DATA_DIR}}/traces.ndjson --out {{.COMPACT_OUT}}
+
+  compact:all:
+    desc: Group spans by traceId and attach matching log records (one-shot).
+    cmds:
+      - bun run src/compact-traces.ts --in {{.DATA_DIR}}/traces.ndjson --logs {{.DATA_DIR}}/logs.ndjson --out {{.COMPACT_OUT}}
+
+  compact:watch:
+    desc: Watch traces.ndjson and rewrite {{.COMPACT_OUT}} whenever it grows.
+    cmds:
+      - bun run src/compact-traces.ts --in {{.DATA_DIR}}/traces.ndjson --out {{.COMPACT_OUT}} --watch
+
+  compact:watch:all:
+    desc: Watch traces.ndjson + logs.ndjson and rewrite {{.COMPACT_OUT}} on changes.
+    cmds:
+      - bun run src/compact-traces.ts --in {{.DATA_DIR}}/traces.ndjson --logs {{.DATA_DIR}}/logs.ndjson --out {{.COMPACT_OUT}} --watch
 
   smoke:
     desc: Send a test span via HTTP/JSON to verify the server is up.
