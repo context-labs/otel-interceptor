@@ -1,0 +1,23 @@
+{
+  "name": "otel-interceptor",
+  "version": "0.1.0",
+  "description": "Local OTLP collector for Bun that writes all received traces, metrics, and logs to NDJSON on disk.",
+  "module": "src/server.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run src/server.ts",
+    "dev": "bun --hot run src/server.ts"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.3",
+    "hono": "^4.12.14",
+    "protobufjs": "^8.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}

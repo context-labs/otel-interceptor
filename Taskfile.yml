@@ -1,0 +1,85 @@
+version: "3"
+
+vars:
+  DATA_DIR: '{{.DATA_DIR | default "./data"}}'
+  HTTP_PORT: '{{.HTTP_PORT | default "4318"}}'
+  GRPC_PORT: '{{.GRPC_PORT | default "4317"}}'
+
+tasks:
+  default:
+    desc: List available tasks.
+    cmds:
+      - task --list
+
+  install:
+    desc: Install dependencies with bun.
+    cmds:
+      - bun install
+
+  start:
+    desc: Run the OTLP interceptor (HTTP on {{.HTTP_PORT}}, gRPC on {{.GRPC_PORT}}).
+    env:
+      OTEL_INTERCEPTOR_HTTP_PORT: "{{.HTTP_PORT}}"
+      OTEL_INTERCEPTOR_GRPC_PORT: "{{.GRPC_PORT}}"
+      OTEL_INTERCEPTOR_DATA_DIR: "{{.DATA_DIR}}"
+    cmds:
+      - bun run src/server.ts
+
+  dev:
+    desc: Run with hot reload on source changes.
+    env:
+      OTEL_INTERCEPTOR_HTTP_PORT: "{{.HTTP_PORT}}"
+      OTEL_INTERCEPTOR_GRPC_PORT: "{{.GRPC_PORT}}"
+      OTEL_INTERCEPTOR_DATA_DIR: "{{.DATA_DIR}}"
+    cmds:
+      - bun --hot run src/server.ts
+
+  clean:
+    desc: Delete all captured NDJSON in the data dir.
+    cmds:
+      - rm -rf {{.DATA_DIR}}
+      - echo "cleaned {{.DATA_DIR}}"
+
+  stats:
+    desc: Show how many traces/metrics/logs payloads have been captured.
+    cmds:
+      - |
+        for f in traces metrics logs; do
+          path="{{.DATA_DIR}}/$f.ndjson"
+          if [ -f "$path" ]; then
+            count=$(wc -l < "$path" | tr -d ' ')
+            size=$(wc -c < "$path" | tr -d ' ')
+            printf "%-8s %s payloads (%s bytes)\n" "$f" "$count" "$size"
+          else
+            printf "%-8s (empty)\n" "$f"
+          fi
+        done
+
+  tail:traces:
+    desc: Follow captured traces NDJSON (pretty-printed).
+    cmds:
+      - tail -F {{.DATA_DIR}}/traces.ndjson | bun -e 'process.stdin.on("data", b => { for (const line of b.toString().split("\n")) { if (line.trim()) { try { console.log(JSON.stringify(JSON.parse(line), null, 2)); } catch { console.log(line); } } } })'
+
+  tail:metrics:
+    desc: Follow captured metrics NDJSON (pretty-printed).
+    cmds:
+      - tail -F {{.DATA_DIR}}/metrics.ndjson | bun -e 'process.stdin.on("data", b => { for (const line of b.toString().split("\n")) { if (line.trim()) { try { console.log(JSON.stringify(JSON.parse(line), null, 2)); } catch { console.log(line); } } } })'
+
+  tail:logs:
+    desc: Follow captured logs NDJSON (pretty-printed).
+    cmds:
+      - tail -F {{.DATA_DIR}}/logs.ndjson | bun -e 'process.stdin.on("data", b => { for (const line of b.toString().split("\n")) { if (line.trim()) { try { console.log(JSON.stringify(JSON.parse(line), null, 2)); } catch { console.log(line); } } } })'
+
+  tail:all:
+    desc: Follow all three NDJSON files, tagged by signal.
+    cmds:
+      - tail -F -n 0 {{.DATA_DIR}}/traces.ndjson {{.DATA_DIR}}/metrics.ndjson {{.DATA_DIR}}/logs.ndjson
+
+  smoke:
+    desc: Send a test span via HTTP/JSON to verify the server is up.
+    cmds:
+      - |
+        curl -sS -X POST http://localhost:{{.HTTP_PORT}}/v1/traces \
+          -H 'content-type: application/json' \
+          -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"taskfile-smoke"}}]},"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"1112131415161718","name":"smoke","startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000"}]}]}]}'
+        echo "  -> wrote to {{.DATA_DIR}}/traces.ndjson"
