@@ -10,8 +10,9 @@ dist
 coverage
 *.lcov
 
-# logs
-logs
+# logs (anchored to repo root so we don't shadow the vendored
+# OTLP `logs/` proto tree under src/proto/opentelemetry/proto/...)
+/logs
 _.log
 report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
